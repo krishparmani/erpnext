@@ -2793,8 +2793,57 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.items[0].enable_deferred_revenue = 1
 		si.items[0].service_start_date = "2019-01-10"
 		si.items[0].service_end_date = "2019-03-15"
-
 		self.assertRaises(frappe.ValidationError, si.save)
+
+
+	def test_service_dates_preserved_when_deferred_revenue_never_enabled(self):
+		"""Regression test for issue #58271: service_start_date/service_end_date
+		must not be cleared on save when deferred revenue was never enabled,
+		only when the checkbox transitions from enabled to disabled in the
+		current save.
+		"""
+		si = create_sales_invoice(posting_date="2019-01-10", do_not_submit=True)
+		si.items[0].service_start_date = "2019-01-10"
+		si.items[0].service_end_date = "2019-03-15"
+		si.save()
+		si.reload()
+		self.assertEqual(str(si.items[0].service_start_date), "2019-01-10")
+		self.assertEqual(str(si.items[0].service_end_date), "2019-03-15")
+
+		si.save()
+		si.reload()
+		self.assertEqual(str(si.items[0].service_start_date), "2019-01-10")
+		self.assertEqual(str(si.items[0].service_end_date), "2019-03-15")
+
+	def test_service_dates_cleared_on_deferred_revenue_toggle_off(self):
+		"""When deferred revenue is toggled off in the current save, stale
+		service dates and account should still be cleared (existing intended
+		behavior, preserved by the fix for #58271)."""
+		deferred_account = create_account(
+			account_name="Deferred Revenue Toggle Test",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+		item = create_item("_Test Item for Deferred Accounting Toggle")
+		item.enable_deferred_revenue = 1
+		item.item_defaults[0].deferred_revenue_account = deferred_account
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, posting_date="2019-01-10", do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2019-01-10"
+		si.items[0].service_end_date = "2019-03-15"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+
+		si.items[0].enable_deferred_revenue = 0
+		si.save()
+		si.reload()
+
+		self.assertIsNone(si.items[0].service_start_date)
+		self.assertIsNone(si.items[0].service_end_date)
+		
 
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings",
