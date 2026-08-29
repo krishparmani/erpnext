@@ -2843,6 +2843,81 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		self.assertIsNone(si.items[0].service_start_date)
 		self.assertIsNone(si.items[0].service_end_date)
+
+	def test_service_dates_preserved_on_insert_when_never_enabled(self):
+		"""Regression test for issue #58271 (insert path): a brand-new document
+		saved for the first time with service dates set (e.g. via REST API or
+		Data Import) must preserve them, since get_doc_before_save() returns
+		None on insert and there is no prior state to compare against."""
+		si = frappe.new_doc("Sales Invoice")
+		si.posting_date = "2019-01-10"
+		si.company = "_Test Company"
+		si.customer = "_Test Customer"
+		si.debit_to = "Debtors - _TC"
+		si.currency = "INR"
+		si.conversion_rate = 1
+		si.append(
+			"items",
+			{
+				"item_code": "_Test Item",
+				"warehouse": "_Test Warehouse - _TC",
+				"qty": 1,
+				"rate": 100,
+				"income_account": "Sales - _TC",
+				"expense_account": "Cost of Goods Sold - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"service_start_date": "2019-01-10",
+				"service_end_date": "2019-03-15",
+			},
+		)
+		si.insert()
+
+		self.assertEqual(str(si.items[0].service_start_date), "2019-01-10")
+		self.assertEqual(str(si.items[0].service_end_date), "2019-03-15")
+
+	def test_service_dates_preserved_on_new_row_added_to_existing_invoice(self):
+		"""Regression test for issue #58271 (row-add path): a new row appended
+		to an already-saved invoice, with service dates set and the checkbox
+		off, must have its dates preserved. The row does not exist in
+		get_doc_before_save(), so it must not be treated as a stale transition."""
+		si = create_sales_invoice(posting_date="2019-01-10", do_not_submit=True)
+		si.append(
+			"items",
+			{
+				"item_code": "_Test Item",
+				"warehouse": "_Test Warehouse - _TC",
+				"qty": 1,
+				"rate": 100,
+				"income_account": "Sales - _TC",
+				"expense_account": "Cost of Goods Sold - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"service_start_date": "2019-01-10",
+				"service_end_date": "2019-03-15",
+			},
+		)
+		si.save()
+		si.reload()
+
+		new_row = si.items[1]
+		self.assertEqual(str(new_row.service_start_date), "2019-01-10")
+		self.assertEqual(str(new_row.service_end_date), "2019-03-15")
+
+	def test_service_dates_preserved_on_amended_document(self):
+		"""Regression test for issue #58271 (amend path): amending a submitted
+		invoice creates a new draft whose first save is effectively an insert.
+		Service dates set on the amended draft must be preserved."""
+		si = create_sales_invoice(posting_date="2019-01-10")
+		si.load_from_db()
+		si.cancel()
+		amended = frappe.copy_doc(si)
+		amended.docstatus = 0
+		amended.amended_from = si.name
+		amended.items[0].service_start_date = "2019-01-10"
+		amended.items[0].service_end_date = "2019-03-15"
+		amended.insert()
+
+		self.assertEqual(str(amended.items[0].service_start_date), "2019-01-10")
+		self.assertEqual(str(amended.items[0].service_end_date), "2019-03-15")
 		
 
 	@ERPNextTestSuite.change_settings(
